@@ -24,6 +24,9 @@ left.metric("Reservations", stats["reservation_count"])
 middle.metric("Expected attendees", stats["total_attendees"])
 right.metric("Rooms in use", len(stats["rooms"]))
 
+default_start = datetime.now().replace(second=0, microsecond=0) + timedelta(days=1)
+default_end = default_start + timedelta(hours=1)
+
 with st.expander("Create a reservation", expanded=True):
     with st.form("reservation_form"):
         a, b = st.columns(2)
@@ -31,9 +34,13 @@ with st.expander("Create a reservation", expanded=True):
         room_name = b.text_input("Room", placeholder="Room A")
         organizer = a.text_input("Organizer", placeholder="Alex Chen")
         attendees = b.number_input("Expected attendees", min_value=1, max_value=500, value=10)
-        start = a.datetime_input("Starts at", value=datetime.now().replace(second=0, microsecond=0) + timedelta(days=1))
-        end = b.datetime_input("Ends at", value=datetime.now().replace(second=0, microsecond=0) + timedelta(days=1, hours=1))
+        start_date = a.date_input("Start date", value=default_start.date())
+        start_time = a.time_input("Start time", value=default_start.time())
+        end_date = b.date_input("End date", value=default_end.date())
+        end_time = b.time_input("End time", value=default_end.time())
         submitted = st.form_submit_button("Submit reservation")
+    start = datetime.combine(start_date, start_time)
+    end = datetime.combine(end_date, end_time)
     if submitted:
         payload = {"event_name": event_name, "room_name": room_name, "organizer": organizer,
                    "starts_at": start.astimezone().isoformat(), "ends_at": end.astimezone().isoformat(), "attendees": attendees}
