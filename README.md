@@ -88,7 +88,13 @@ git switch -c ci-debug-example
 
 In `backend/rules.py`, temporarily change the second comparison in `windows_overlap` from `start_b < end_a` to `start_b > end_a`. Commit and push that branch; the overlap unit test should fail in GitHub Actions. Restore `start_b < end_a`, commit the fix, and push again. Keep both workflow run links and add them below with the observed symptom, cause, fix, and verification result. Do not merge the faulty commit into the Render deployment branch.
 
-**CI evidence:** pending the first push to the course repository. Add the failed run and fixed run links here after both are complete.
+**CI evidence:**
+
+| Run | Result | Observation |
+| --- | --- | --- |
+| [Main branch baseline](https://github.com/3166425538xhr-collab/activity-reservations/actions/runs/47860079142) | Passed | All tests passed on the uploaded project. |
+| [Temporary bug on `ci-failure-demo`](https://github.com/3166425538xhr-collab/activity-reservations/actions/runs/47860580906) | Failed as expected | Changing the second overlap comparison from `<` to `>` caused the booking overlap tests to fail. The faulty commit was isolated to this branch and was not deployed. |
+| [Fix on `ci-failure-demo`](https://github.com/3166425538xhr-collab/activity-reservations/actions/runs/47860757278) | Passed | Restoring `<` made the full test suite pass. |
 
 ## Database maintenance controller
 
@@ -165,3 +171,4 @@ Provider setup references: [Render API](https://render.com/docs/api), [Render Bl
 - Explain the half-open booking rule, functional/procedural/object-oriented code examples, and one design decision.
 - Show the complete test suite, the failed-then-passing CI bug-fix pair, and evidence from one actual cloud replacement trial.
 - Email the GitHub repository, Streamlit application, and Render backend links to `kovacs.adam.eke@gmail.com` at least three days before the presentation. Presentations are in Week 13; usual slot length is 15 minutes.
+
