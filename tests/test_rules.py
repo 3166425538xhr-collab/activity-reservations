@@ -155,3 +155,23 @@ def test_resuming_uncertain_create_finds_existing_target_without_creating_anothe
     assert recovered["target_id"] == "db-target"
     assert recovered["stage"] == "target_create_requested"
 
+
+def test_database_delete_waits_until_provider_reports_resource_missing():
+    class DeletingAPI:
+        def __init__(self):
+            self.checks = 0
+
+        async def get_database(self, database_id):
+            self.checks += 1
+            assert database_id == "db-source"
+            if self.checks < 3:
+                return {"status": "deleting"}
+            request = replacement.httpx.Request("GET", "https://api.render.com/v1/postgres/db-source")
+            response = replacement.httpx.Response(404, request=request)
+            raise replacement.httpx.HTTPStatusError("not found", request=request, response=response)
+
+    api = DeletingAPI()
+    asyncio.run(replacement.wait_for_database_deleted(api, "db-source", poll_interval=0))
+    assert api.checks == 3
+
+
