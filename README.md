@@ -109,11 +109,11 @@ The replacement implementation is in `maintenance/replacement.py`. It uses a dur
 
 ### Cloud configuration
 
-Create a Render API key in the account dashboard. Connect the GitHub repository to Render and deploy the Blueprint in `render.yaml`; it creates the FastAPI web service and its initial free PostgreSQL instance in Singapore, and supplies the same-region internal database URL through `fromDatabase`. Deploy `frontend/app.py` to Streamlit Community Cloud and set `API_URL` in the app's secrets/environment to the Render backend URL. The Streamlit app entrypoint is `frontend/app.py`; dependencies are in the root `requirements.txt`.
+Create a Render API key in the account dashboard. Connect the GitHub repository to Render and deploy the Blueprint in `render.yaml`; it creates the FastAPI web service and its initial free PostgreSQL instance in Singapore, and supplies the same-region internal database URL through `fromDatabase`. The Streamlit Community Cloud app uses repository `3166425538xhr-collab/activity-reservations`, branch `main`, entrypoint `frontend/app.py`, Python 3.12, and secret `API_URL` pointing to the Render backend. The app entrypoint is `frontend/app.py`; dependencies are in the root `requirements.txt`.
 
 **Free-tier limits:** Render's current free Postgres plan expires 30 days after creation. An expired database is inaccessible, and Render deletes it after a further 14-day grace period unless it is upgraded. Free Postgres has no backups, so export and verify a backup before the expiry date; the maintenance controller's replacement procedure does not extend the provider's retention window. Free web services also spin down after 15 minutes without inbound traffic and can take about a minute to start again. These free resources are suitable for a short classroom demonstration, not long-term storage or production. See [Render's current free-instance limits](https://render.com/docs/free#free-postgres).
 
-**Current deployment status:** The FastAPI service is live at [activity-reservations-api-ypsk.onrender.com](https://activity-reservations-api-ypsk.onrender.com). Render's health checks received HTTP 200 from `/health`, and the PostgreSQL instance contains the `reservations` table. The free database is scheduled to expire on 2027-01-07 at 00:40 China Standard Time; export the records and upgrade or replace the database before that time. The Streamlit UI has not yet been deployed; for Streamlit Community Cloud, use `frontend/app.py` and configure `API_URL` to the Render API URL above.
+**Current deployment status:** The FastAPI service is live at [activity-reservations-api-ypsk.onrender.com](https://activity-reservations-api-ypsk.onrender.com). Render's health checks received HTTP 200 from `/health`, and the PostgreSQL instance contains the `reservations` table. The Streamlit frontend is live at [3166425538xhr-collab-activity-reservations-frontendapp-mkpfqc.streamlit.app](https://3166425538xhr-collab-activity-reservations-frontendapp-mkpfqc.streamlit.app); its dashboard loaded the reservation and attendee metrics from the API. The free database is scheduled to expire on 2027-01-07 at 00:40 China Standard Time; export the records and upgrade or replace the database before that time.
 
 The read-only [cloud smoke workflow](.github/workflows/cloud-smoke.yml) checks `/health`, `/summary/stats`, and `/reservations`. Its first main-branch run passed with HTTP 200 on all three endpoints and confirmed that the database is reachable: [GitHub Actions run](https://github.com/3166425538xhr-collab/activity-reservations/actions/runs/47874029286). Run it manually from the **Actions** tab when needed.
 
@@ -157,7 +157,7 @@ Set these variables only in the controller's local `.env` or the corresponding p
 5. Update the backend's `DATABASE_URL`, redeploy, compare API records with the source snapshot, check database connectivity, and run a test insert inside a transaction that is rolled back.
 6. Disable maintenance mode, redeploy, and verify records again. The old database is retained by default. Only pass `--delete-source` after successful verification and explicit authorization to delete that exact source.
 
-For the Blueprint's one-active-instance free-plan quota, set `RENDER_SINGLE_ACTIVE_INSTANCE=true` and configure `RESTORE_TARGET_URL` for an isolated local PostgreSQL database. The controller restores and verifies every record, the business-rule result, and fresh ID generation there first. Only then can it delete the old cloud instance when the exact source ID is authorized with `--delete-source`; it polls the provider until the old resource is confirmed absent before creating the replacement. It then restores the verified backup. Keep the local copy until the cloud switch is complete. If the provider call times out during target creation, rerun with `--resume`; the controller searches for the exact run-specific resource name and will not issue a second create request if the result is uncertain.
+For the Blueprint's one-active-instance free-plan quota, set `RENDER_SINGLE_ACTIVE_INSTANCE=true` and configure `RESTORE_TARGET_URL` for an isolated local PostgreSQL database. First run the controller with `--prepare-only`; it pauses writes, creates the final backup, restores it locally, verifies every record, the business-rule result, and fresh ID generation, then stops at journal stage `local_restore_verified` without deleting the source. The backend remains in maintenance mode while the prepared journal is reviewed. After explicit approval of the exact source deletion, resume with `--delete-source --resume`; the controller polls until the old resource is confirmed absent before creating the replacement. It then restores the verified backup. Keep the local copy until the cloud switch is complete. If deletion is not approved, `--abort-prepared` re-enables and verifies the source while retaining its backup. If the provider call times out during target creation, rerun with `--resume`; the controller searches for the exact run-specific resource name and will not issue a second create request if the result is uncertain.
 
 An explicitly approved run is started with the exact source ID:
 
@@ -165,9 +165,31 @@ An explicitly approved run is started with the exact source ID:
 python -m maintenance.controller --execute-replacement --approve-source-id YOUR_SOURCE_ID
 ```
 
-After reviewing the matching durable journal, resume an interrupted run with `--resume`. For an approved single-instance replacement, also pass `--delete-source`; the local restore is verified before source deletion. Scheduled replacement requires `REPLACEMENT_APPROVED_SOURCE_ID` to equal the selected source ID. Scheduled deletion additionally requires `REPLACEMENT_DELETE_APPROVED_SOURCE_ID` to match that same ID.
+For a single-instance plan, first prepare and verify without deletion:
+
+```bash
+python -m maintenance.controller --execute-replacement --approve-source-id YOUR_SOURCE_ID --prepare-only
+```
+
+After reviewing the journal at `local_restore_verified` and explicitly approving deletion of that exact source, continue the same run:
+
+```bash
+python -m maintenance.controller --execute-replacement --approve-source-id YOUR_SOURCE_ID --delete-source --resume
+```
+
+If the deletion is not approved, restore service on the retained source:
+
+```bash
+python -m maintenance.controller --abort-prepared --approve-source-id YOUR_SOURCE_ID
+```
+
+For other interrupted stages, inspect the matching durable journal before resuming with `--resume`. Scheduled replacement requires `REPLACEMENT_APPROVED_SOURCE_ID` to equal the selected source ID. Scheduled deletion additionally requires `REPLACEMENT_DELETE_APPROVED_SOURCE_ID` to match that same ID.
 
 The continuous status checker only starts a replacement when `MAINTENANCE_ENABLED=true` and `REPLACEMENT_APPROVED_SOURCE_ID` exactly matches the current source ID. After a successful replacement, update that approval to the new active database ID before authorizing a future run. These settings grant no account access by themselves; valid provider credentials and permissions are required. No cloud replacement trial has been run until its provider logs and resulting resources are available. Record the trial run ID, timestamps, source/target IDs, verification results, and redacted logs here after the real run.
+
+### Local restore rehearsal
+
+On 2026-12-08, a local PostgreSQL 16.16 rehearsal used one synthetic reservation in an isolated source database. A custom-format `pg_dump` archive passed `pg_restore --list` and restored into a separate local database. The source and restored row signatures and booking-rule results matched; sequence verification generated an ID above the existing maximum; both verification writes rolled back without changing stored rows. This confirms the local backup and restore checks only. The Render database remains active, and no cloud replacement is claimed.
 
 ## Design decisions
 
@@ -187,5 +209,6 @@ Provider setup references: [Render API](https://render.com/docs/api), [Render Bl
 - Explain the half-open booking rule, functional/procedural/object-oriented code examples, and one design decision.
 - Show the complete test suite, the failed-then-passing CI bug-fix pair, and evidence from one actual cloud replacement trial.
 - Email the GitHub repository, Streamlit application, and Render backend links to `kovacs.adam.eke@gmail.com` at least three days before the presentation. Presentations are in Week 13; usual slot length is 15 minutes.
+
 
 
