@@ -171,9 +171,9 @@ The continuous status checker only starts a replacement when `MAINTENANCE_ENABLE
 
 ## Design decisions
 
-1. **Conflict intervals are half-open.** This prevents overlapping use of a room while allowing a new event to start as soon as the previous event ends. This matches ordinary room scheduling and makes the boundary condition explicit in tests.
-2. **The API owns all persistence access.** Streamlit communicates only through FastAPI, keeping validation, conflict checks, and database transactions in one backend boundary. The tradeoff is that the UI depends on backend availability.
-3. **Maintenance fails closed and retains the old database.** Connection loss never triggers replacement. The controller pauses writes, verifies a backup, checks restored content, and keeps the old resource unless deletion is separately requested. This favors data safety over a short maintenance window.
+1. **Use half-open intervals for room bookings.** The problem is preventing two events from using the same room at once while still allowing back-to-back bookings. Closed intervals would incorrectly treat an event ending at 11:00 and another starting at 11:00 as a conflict, so the rule uses `[start, end)` and has an explicit boundary test. Room names are compared without case, while bookings in differently named rooms remain independent.
+2. **Keep database access behind the API.** The frontend could connect to PostgreSQL directly, but that would duplicate validation and expose connection settings to the UI deployment. Streamlit calls FastAPI, and the service class applies the booking rule and commits through SQLAlchemy; this keeps the rule and transaction handling in one place. The accepted limitation is that the UI needs the API to be available before it can load or submit reservations.
+3. **Pause writes and verify a restore before switching databases.** Creating a target while retaining the source would shorten downtime, but the selected Render free quota allows only one active free database in this workspace. The controller therefore pauses writes and verifies a local isolated restore, including row contents, the domain rule, and ID generation, before the explicitly authorized source deletion. This protects the last usable copy but requires a maintenance window, and a failed step leaves maintenance enabled for deliberate recovery.
 
 ## Sources, reused code, and AI use
 
@@ -187,4 +187,5 @@ Provider setup references: [Render API](https://render.com/docs/api), [Render Bl
 - Explain the half-open booking rule, functional/procedural/object-oriented code examples, and one design decision.
 - Show the complete test suite, the failed-then-passing CI bug-fix pair, and evidence from one actual cloud replacement trial.
 - Email the GitHub repository, Streamlit application, and Render backend links to `kovacs.adam.eke@gmail.com` at least three days before the presentation. Presentations are in Week 13; usual slot length is 15 minutes.
+
 
