@@ -113,6 +113,8 @@ Create a Render API key in the account dashboard. Connect the GitHub repository 
 
 **Free-tier limits:** Render's current free Postgres plan expires 30 days after creation. An expired database is inaccessible, and Render deletes it after a further 14-day grace period unless it is upgraded. Free Postgres has no backups, so export and verify a backup before the expiry date; the maintenance controller's replacement procedure does not extend the provider's retention window. Free web services also spin down after 15 minutes without inbound traffic and can take about a minute to start again. These free resources are suitable for a short classroom demonstration, not long-term storage or production. See [Render's current free-instance limits](https://render.com/docs/free#free-postgres).
 
+**Current deployment status:** The FastAPI service is live at [activity-reservations-api-ypsk.onrender.com](https://activity-reservations-api-ypsk.onrender.com). Render's health checks received HTTP 200 from `/health`, and the PostgreSQL instance contains the `reservations` table. The free database is scheduled to expire on 2027-01-07 at 00:40 China Standard Time; export the records and upgrade or replace the database before that time. The Streamlit UI has not yet been deployed; for Streamlit Community Cloud, use `frontend/app.py` and configure `API_URL` to the Render API URL above.
+
 Set these variables only in the controller's local `.env` or the corresponding provider secret stores:
 
 | Variable | Use |
