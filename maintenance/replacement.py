@@ -136,6 +136,7 @@ def rollback_test_write(database_url: str):
         )
         connection.rollback()
 
+
 def verify_identifier_generation(database_url: str):
     """Check that a restored sequence can allocate a fresh, non-colliding ID."""
     with psycopg.connect(database_url) as connection:
@@ -151,6 +152,7 @@ def verify_identifier_generation(database_url: str):
             raise RuntimeError("Restored reservation ID generation would collide with existing records")
         connection.rollback()
     return generated_id
+
 
 def db_row_signature(database_url: str) -> list[tuple]:
     with psycopg.connect(database_url) as connection:
@@ -192,8 +194,11 @@ def verify_domain_rule_from_db(signature: list[tuple]):
     return conflicts, summarize_reservations((row[2], row[6]) for row in signature)
 
 
-async def execute_replacement(source_id: str, delete_source: bool = False, resume: bool = False):
+async def execute_replacement(source_id: str, delete_source: bool = False, resume: bool = False,
+                             prepare_only: bool = False):
     """Run only after the caller has explicitly approved this exact source ID."""
+    if prepare_only and delete_source:
+        raise RuntimeError("--prepare-only cannot be combined with --delete-source")
     if os.getenv("MAINTENANCE_ENABLED", "false").casefold() != "true":
         raise RuntimeError("Set MAINTENANCE_ENABLED=true only after reviewing the runbook")
     service_id = required("RENDER_BACKEND_SERVICE_ID")
@@ -217,6 +222,11 @@ async def execute_replacement(source_id: str, delete_source: bool = False, resum
         state = {"run_id": str(uuid.uuid4()), "source_id": source_id, "stage": "started", "target_id": None,
                  "created_at": datetime.now(timezone.utc).isoformat()}
     run_id = state["run_id"]
+    single_instance = os.getenv("RENDER_SINGLE_ACTIVE_INSTANCE", "false").casefold() == "true"
+    if prepare_only and not single_instance:
+        raise RuntimeError("--prepare-only is only for the single-active-instance replacement path")
+    if prepare_only and state["stage"] not in {"started", "writes_paused", "backup_verified", "local_restore_verified"}:
+        raise RuntimeError("--prepare-only cannot resume after source deletion or target creation")
     api = RenderAPI()
     try:
         current_stage = state["stage"]
@@ -255,10 +265,7 @@ async def execute_replacement(source_id: str, delete_source: bool = False, resum
         source_rows = state["source_rows"]
         backup_path = manifest["backup_path"]
 
-        single_instance = os.getenv("RENDER_SINGLE_ACTIVE_INSTANCE", "false").casefold() == "true"
         if single_instance and state["stage"] == "backup_verified":
-            if not delete_source:
-                raise RuntimeError("Single-instance mode requires --delete-source after local restore verification")
             restore_url = required("RESTORE_TARGET_URL")
             run_pg_tool("pg_restore", ["--clean", "--if-exists", "--no-owner", "--exit-on-error", backup_path], restore_url)
             restored_signature = db_row_signature(restore_url)
@@ -272,6 +279,10 @@ async def execute_replacement(source_id: str, delete_source: bool = False, resum
             logger.info("Replacement %s: isolated local restore matches source; source deletion is approved", run_id)
 
         if single_instance and state["stage"] == "local_restore_verified":
+            if prepare_only or not delete_source:
+                logger.info("Replacement %s: isolated restore is verified; source database is retained pending explicit deletion approval",
+                            run_id)
+                return state
             await api.delete_database(source_id)
             await wait_for_database_deleted(api, source_id)
             state["stage"] = "source_deleted_after_local_verification"
@@ -361,5 +372,6 @@ async def execute_replacement(source_id: str, delete_source: bool = False, resum
         raise
     finally:
         await api.close()
+
 
 
