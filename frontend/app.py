@@ -5,7 +5,7 @@ import pandas as pd
 import streamlit as st
 import httpx
 
-from frontend.api_client import get_json, send_json
+from api_client import get_json, send_json
 
 st.set_page_config(page_title="Activity Reservations", layout="wide")
 st.title("Campus Activity Reservations")
