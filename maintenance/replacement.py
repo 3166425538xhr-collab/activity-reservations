@@ -129,34 +129,28 @@ def verify_http(url: str, expected_rows: list[dict] | None = None):
 
 def rollback_test_write(database_url: str):
     with psycopg.connect(database_url) as connection:
-        transaction = connection.transaction()
-        transaction.__enter__()
         connection.execute(
-            "INSERT INTO reservations (event_name, room_name, organizer, starts_at, ends_at, attendees) "
-            "VALUES (%s, %s, %s, now(), now() + interval '1 hour', 1)",
+            "INSERT INTO reservations (event_name, room_name, organizer, starts_at, ends_at, attendees, created_at) "
+            "VALUES (%s, %s, %s, now(), now() + interval '1 hour', 1, now())",
             ("maintenance verification", "__verification__", "controller"),
         )
-        transaction.rollback()
-
+        connection.rollback()
 
 def verify_identifier_generation(database_url: str):
     """Check that a restored sequence can allocate a fresh, non-colliding ID."""
     with psycopg.connect(database_url) as connection:
-        transaction = connection.transaction()
-        transaction.__enter__()
         previous_max = connection.execute(
             "SELECT COALESCE(MAX(id), 0) FROM reservations"
         ).fetchone()[0]
         generated_id = connection.execute(
-            "INSERT INTO reservations (event_name, room_name, organizer, starts_at, ends_at, attendees) "
-            "VALUES (%s, %s, %s, now(), now() + interval '1 hour', 1) RETURNING id",
+            "INSERT INTO reservations (event_name, room_name, organizer, starts_at, ends_at, attendees, created_at) "
+            "VALUES (%s, %s, %s, now(), now() + interval '1 hour', 1, now()) RETURNING id",
             ("maintenance sequence check", "__verification__", "controller"),
         ).fetchone()[0]
         if generated_id <= previous_max:
             raise RuntimeError("Restored reservation ID generation would collide with existing records")
-        transaction.rollback()
+        connection.rollback()
     return generated_id
-
 
 def db_row_signature(database_url: str) -> list[tuple]:
     with psycopg.connect(database_url) as connection:
