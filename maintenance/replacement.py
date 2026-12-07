@@ -77,6 +77,22 @@ async def wait_for_database(api: RenderAPI, database_id: str, timeout_seconds: i
     raise TimeoutError("Database did not become available within 15 minutes")
 
 
+async def wait_for_database_deleted(api: RenderAPI, database_id: str, timeout_seconds: int = 900,
+                                    poll_interval: float = 10.0) -> None:
+    """Confirm provider deletion completed before requesting a quota-limited replacement."""
+    deadline = asyncio.get_running_loop().time() + timeout_seconds
+    while True:
+        try:
+            await api.get_database(database_id)
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code == 404:
+                return
+            raise
+        if asyncio.get_running_loop().time() >= deadline:
+            raise TimeoutError("Database deletion did not finish within 15 minutes")
+        await asyncio.sleep(poll_interval)
+
+
 async def wait_for_deploy(api: RenderAPI, service_id: str, deploy_id: str, timeout_seconds: int = 900):
     deadline = asyncio.get_running_loop().time() + timeout_seconds
     while asyncio.get_running_loop().time() < deadline:
@@ -263,6 +279,7 @@ async def execute_replacement(source_id: str, delete_source: bool = False, resum
 
         if single_instance and state["stage"] == "local_restore_verified":
             await api.delete_database(source_id)
+            await wait_for_database_deleted(api, source_id)
             state["stage"] = "source_deleted_after_local_verification"
             state["source_deleted"] = True
             save_state(journal_path, state)
@@ -336,6 +353,7 @@ async def execute_replacement(source_id: str, delete_source: bool = False, resum
 
         if delete_source and not single_instance and state.get("stage") == "completed" and not state.get("source_deleted"):
             await api.delete_database(source_id)
+            await wait_for_database_deleted(api, source_id)
             state["source_deleted"] = True
             save_state(journal_path, state)
             logger.info("Replacement %s: deleted retained source resource %s after successful switch", run_id, source_id)
@@ -349,4 +367,5 @@ async def execute_replacement(source_id: str, delete_source: bool = False, resum
         raise
     finally:
         await api.close()
+
 
