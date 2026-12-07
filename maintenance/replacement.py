@@ -128,18 +128,17 @@ def verify_identifier_generation(database_url: str):
     with psycopg.connect(database_url) as connection:
         transaction = connection.transaction()
         transaction.__enter__()
-        try:
-            previous_max = connection.execute(
-                "SELECT COALESCE(MAX(id), 0) FROM reservations"
-            ).fetchone()[0]
-            generated_id = connection.execute(
-                "INSERT INTO reservations (event_name, room_name, organizer, starts_at, ends_at, attendees) "
-                "VALUES (%s, %s, %s, now(), now() + interval '1 hour', 1) RETURNING id",
-                ("maintenance sequence check", "__verification__", "controller"),
-            ).fetchone()[0]
-            if generated_id <= previous_max:
-                raise RuntimeError("Restored reservation ID generation would collide with existing records")
-            transaction.rollback()
+        previous_max = connection.execute(
+            "SELECT COALESCE(MAX(id), 0) FROM reservations"
+        ).fetchone()[0]
+        generated_id = connection.execute(
+            "INSERT INTO reservations (event_name, room_name, organizer, starts_at, ends_at, attendees) "
+            "VALUES (%s, %s, %s, now(), now() + interval '1 hour', 1) RETURNING id",
+            ("maintenance sequence check", "__verification__", "controller"),
+        ).fetchone()[0]
+        if generated_id <= previous_max:
+            raise RuntimeError("Restored reservation ID generation would collide with existing records")
+        transaction.rollback()
     return generated_id
 
 
