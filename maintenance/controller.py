@@ -74,12 +74,23 @@ def main():
     parser.add_argument("--approve-source-id", help="exact RENDER_POSTGRES_ID approved for replacement")
     parser.add_argument("--delete-source", action="store_true", help="delete old source only after successful switch and verification")
     parser.add_argument("--resume", action="store_true", help="continue the unfinished journal for this same source ID")
+    parser.add_argument("--prepare-only", action="store_true", help="back up and verify an isolated restore, then stop before source deletion")
+    parser.add_argument("--abort-prepared", action="store_true", help="re-enable writes on the verified source without deleting it")
     args = parser.parse_args()
+    if args.abort_prepared:
+        if args.execute_replacement:
+            raise SystemExit("Use --abort-prepared or --execute-replacement, not both.")
+        if not args.approve_source_id:
+            raise SystemExit("Pass --approve-source-id with the exact source ID recorded in the prepared journal.")
+        from maintenance.replacement import abort_prepared_replacement
+        asyncio.run(abort_prepared_replacement(args.approve_source_id))
+        return
     if args.execute_replacement:
         if not args.approve_source_id:
             raise SystemExit("Pass --approve-source-id with the exact source ID after reviewing the replacement plan.")
         from maintenance.replacement import execute_replacement
-        asyncio.run(execute_replacement(args.approve_source_id, delete_source=args.delete_source, resume=args.resume))
+        asyncio.run(execute_replacement(args.approve_source_id, delete_source=args.delete_source,
+                                        resume=args.resume, prepare_only=args.prepare_only))
         return
     if args.once:
         asyncio.run(check_once())
@@ -89,3 +100,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

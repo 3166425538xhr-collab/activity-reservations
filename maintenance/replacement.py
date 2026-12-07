@@ -194,6 +194,43 @@ def verify_domain_rule_from_db(signature: list[tuple]):
     return conflicts, summarize_reservations((row[2], row[6]) for row in signature)
 
 
+async def abort_prepared_replacement(source_id: str):
+    """Resume writes on the verified source while retaining its backup and database."""
+    if os.getenv("MAINTENANCE_ENABLED", "false").casefold() != "true":
+        raise RuntimeError("Set MAINTENANCE_ENABLED=true to manage the prepared maintenance run")
+    service_id = required("RENDER_BACKEND_SERVICE_ID")
+    backend_url = required("RENDER_BACKEND_URL")
+    configured_source = required("RENDER_POSTGRES_ID")
+    if source_id != configured_source:
+        raise RuntimeError("Abort source ID does not match the currently configured active database")
+    journal_path = Path(os.getenv("BACKUP_DIR", "./backups")) / "maintenance-run.json"
+    state = load_state(journal_path)
+    if not state or state.get("stage") != "local_restore_verified" or state.get("source_id") != source_id:
+        raise RuntimeError("Abort is allowed only for a locally verified run before source deletion")
+    if not validate_backup_manifest(state.get("backup", {}), source_id):
+        raise RuntimeError("The prepared run's backup no longer verifies; inspect the journal before proceeding")
+    api = RenderAPI()
+    try:
+        source = await api.get_database(source_id)
+        if source.get("status") != "available":
+            raise RuntimeError("The source database is not available; refusing to leave maintenance mode")
+        await set_and_deploy(api, service_id, "MAINTENANCE_MODE", "false")
+        verify_http(backend_url, state["source_rows"])
+        state["stage"] = "aborted"
+        state["source_retained"] = True
+        state["aborted_at"] = datetime.now(timezone.utc).isoformat()
+        save_state(journal_path, state)
+        logger.info("Replacement %s aborted before source deletion; source %s is retained and writes are enabled",
+                    state["run_id"], source_id)
+        return state
+    except Exception:
+        state["last_error"] = "See controller logs; sensitive provider responses are not written to the journal."
+        save_state(journal_path, state)
+        raise
+    finally:
+        await api.close()
+
+
 async def execute_replacement(source_id: str, delete_source: bool = False, resume: bool = False,
                              prepare_only: bool = False):
     """Run only after the caller has explicitly approved this exact source ID."""
