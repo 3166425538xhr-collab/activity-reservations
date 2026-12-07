@@ -7,7 +7,7 @@ import httpx
 
 from frontend.api_client import get_json, send_json
 
-st.set_page_config(page_title="Activity Reservations", page_icon="📅", layout="wide")
+st.set_page_config(page_title="Activity Reservations", layout="wide")
 st.title("Campus Activity Reservations")
 st.caption("Manage campus activities and rooms through FastAPI. The API checks for room conflicts when a reservation is submitted.")
 st.caption("Times are interpreted in the app server's local timezone and stored in UTC.")
@@ -61,3 +61,4 @@ if visible:
         st.bar_chart(chart, x="Room", y="Attendees")
 else:
     st.info("There are no reservations matching this filter.")
+
