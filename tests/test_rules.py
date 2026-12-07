@@ -1,4 +1,5 @@
 """Unit tests for deterministic domain and maintenance decisions."""
+import asyncio
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -7,6 +8,7 @@ from backend.rules import BookingWindow, find_room_conflicts, summarize_reservat
 from backend.database import make_engine, normalize_database_url
 from maintenance.safety import decide_replacement, validate_backup_manifest
 from maintenance.workflow_state import resume_action, save_state, load_state
+from maintenance import controller, replacement
 
 UTC = timezone.utc
 
@@ -78,3 +80,78 @@ def test_interrupted_instance_creation_resumes_without_duplicate_create(tmp_path
     loaded["target_id"] = "db-new"
     assert resume_action(loaded) == "poll_existing_target"
     assert resume_action({"stage": "completed"}) == "already_completed"
+
+
+def test_temporary_provider_failure_stops_status_check_without_replacement(monkeypatch, tmp_path):
+    class TemporaryProviderFailure(RuntimeError):
+        pass
+
+    class FailingAPI:
+        async def get_database(self, database_id):
+            raise TemporaryProviderFailure("temporary provider timeout")
+
+        async def close(self):
+            return None
+
+    monkeypatch.setenv("RENDER_POSTGRES_ID", "db-source")
+    monkeypatch.setenv("BACKUP_DIR", str(tmp_path))
+    monkeypatch.setattr(controller, "RenderAPI", FailingAPI)
+    with pytest.raises(TemporaryProviderFailure):
+        asyncio.run(controller.check_once())
+
+
+def test_resuming_uncertain_create_finds_existing_target_without_creating_another(monkeypatch, tmp_path):
+    backup = tmp_path / "run.dump"
+    backup.write_bytes(b"verified backup contents")
+    import hashlib
+    manifest = {"source_id": "db-source", "backup_path": str(backup),
+                "sha256": hashlib.sha256(backup.read_bytes()).hexdigest()}
+    journal = tmp_path / "maintenance-run.json"
+    save_state(journal, {
+        "run_id": "run-123", "source_id": "db-source", "stage": "target_create_requested",
+        "target_name": "activity-reservations-run-123", "target_id": None,
+        "backup": manifest, "source_rows": [],
+    })
+
+    class StopBeforeRestore(RuntimeError):
+        pass
+
+    class RecoveryAPI:
+        create_calls = 0
+        find_calls = 0
+
+        async def find_databases_by_name(self, name, owner_id):
+            self.find_calls += 1
+            assert name == "activity-reservations-run-123"
+            return [{"id": "db-target"}]
+
+        async def create_database(self, **kwargs):
+            self.create_calls += 1
+            raise AssertionError("Recovery must not issue a second create request")
+
+        async def close(self):
+            return None
+
+    api = RecoveryAPI()
+    monkeypatch.setenv("MAINTENANCE_ENABLED", "true")
+    monkeypatch.setenv("RENDER_BACKEND_SERVICE_ID", "service-api")
+    monkeypatch.setenv("RENDER_OWNER_ID", "owner-account")
+    monkeypatch.setenv("RENDER_BACKEND_URL", "https://api.example.test")
+    monkeypatch.setenv("RENDER_POSTGRES_ID", "db-source")
+    monkeypatch.setenv("BACKUP_DIR", str(tmp_path))
+    monkeypatch.setenv("RENDER_SINGLE_ACTIVE_INSTANCE", "false")
+    monkeypatch.setattr(replacement, "RenderAPI", lambda: api)
+
+    async def stop_before_restore(_api, _database_id):
+        raise StopBeforeRestore("test stop after target recovery")
+
+    monkeypatch.setattr(replacement, "wait_for_database", stop_before_restore)
+    with pytest.raises(StopBeforeRestore):
+        asyncio.run(replacement.execute_replacement("db-source", resume=True))
+
+    recovered = load_state(journal)
+    assert api.find_calls == 1
+    assert api.create_calls == 0
+    assert recovered["target_id"] == "db-target"
+    assert recovered["stage"] == "target_create_requested"
+
