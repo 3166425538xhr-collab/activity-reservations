@@ -204,6 +204,9 @@ def test_prepare_only_verifies_local_restore_and_retains_source(monkeypatch, tmp
     api = PreparationAPI()
     verified_ids = []
 
+    class PausedResponse:
+        status_code = 503
+
     async def no_deploy(_api, _service_id, _key, _value):
         return None
 
@@ -218,6 +221,7 @@ def test_prepare_only_verifies_local_restore_and_retains_source(monkeypatch, tmp
     monkeypatch.setattr(replacement, "RenderAPI", lambda: api)
     monkeypatch.setattr(replacement, "set_and_deploy", no_deploy)
     monkeypatch.setattr(replacement, "verify_http", lambda _url, _expected=None: [])
+    monkeypatch.setattr(replacement.httpx, "post", lambda *_args, **_kwargs: PausedResponse())
     monkeypatch.setattr(replacement, "backup_database", lambda *_args: manifest)
     monkeypatch.setattr(replacement, "run_pg_tool", lambda *_args: None)
     monkeypatch.setattr(replacement, "db_row_signature", lambda _url: [])
