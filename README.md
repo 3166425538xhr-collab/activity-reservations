@@ -105,7 +105,7 @@ python -m maintenance.controller --once
 python -m maintenance.controller --interval 3600
 ```
 
-The replacement implementation is in `maintenance/replacement.py`. It uses a durable journal, a custom-format `pg_dump`, checksum and archive checks, Render's API to create a new PostgreSQL instance and update backend environment variables, `pg_restore`, backend redeploy polling, row and business-rule comparison, identifier-generation checks on the isolated restore, a rolled-back verification write, and a final health check. Required PostgreSQL client tools (`pg_dump`, `pg_restore`) must be installed on the controller machine.
+The replacement implementation is in `maintenance/replacement.py`. It uses a durable journal, a custom-format `pg_dump`, checksum and archive checks, Render's API to create a new PostgreSQL instance and update backend environment variables, `pg_restore`, backend redeploy polling, row and business-rule comparison, identifier-generation checks on the isolated restore, a rolled-back verification write, and a final health check. Required PostgreSQL client tools (`pg_dump`, `pg_restore`) must be installed on the controller machine. On Windows, set `PG_BIN_DIR` in `.env` to the directory containing those executables if they are not already on `PATH`.
 
 ### Cloud configuration
 
@@ -143,6 +143,7 @@ Set these variables only in the controller's local `.env` or the corresponding p
 | `RESTORE_TARGET_URL` | Isolated local PostgreSQL database for pre-deletion restore validation in single-instance mode |
 | `RENDER_DATABASE_NAME`, `RENDER_DATABASE_USER` | Target database and user names |
 | `BACKUP_DIR` | Durable local backup and maintenance-journal directory |
+| `PG_BIN_DIR` | Optional directory containing `pg_dump` and `pg_restore` on Windows |
 | `MAINTENANCE_EXPIRY_WARNING_DAYS` | How early before expiry a replacement is proposed |
 | `MAINTENANCE_ENABLED` | Must be `true` before an explicitly approved replacement run |
 
@@ -209,6 +210,7 @@ Provider setup references: [Render API](https://render.com/docs/api), [Render Bl
 - Explain the half-open booking rule, functional/procedural/object-oriented code examples, and one design decision.
 - Show the complete test suite, the failed-then-passing CI bug-fix pair, and evidence from one actual cloud replacement trial.
 - Email the GitHub repository, Streamlit application, and Render backend links to `kovacs.adam.eke@gmail.com` at least three days before the presentation. Presentations are in Week 13; usual slot length is 15 minutes.
+
 
 
 
