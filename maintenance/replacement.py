@@ -123,6 +123,25 @@ def rollback_test_write(database_url: str):
         transaction.rollback()
 
 
+def verify_identifier_generation(database_url: str):
+    """Check that a restored sequence can allocate a fresh, non-colliding ID."""
+    with psycopg.connect(database_url) as connection:
+        transaction = connection.transaction()
+        transaction.__enter__()
+        previous_max = connection.execute(
+            "SELECT COALESCE(MAX(id), 0) FROM reservations"
+        ).fetchone()[0]
+        generated_id = connection.execute(
+            "INSERT INTO reservations (event_name, room_name, organizer, starts_at, ends_at, attendees) "
+            "VALUES (%s, %s, %s, now(), now() + interval '1 hour', 1) RETURNING id",
+            ("maintenance sequence check", "__verification__", "controller"),
+        ).fetchone()[0]
+        if generated_id <= previous_max:
+            raise RuntimeError("Restored reservation ID generation would collide with existing records")
+        transaction.rollback()
+    return generated_id
+
+
 def db_row_signature(database_url: str) -> list[tuple]:
     with psycopg.connect(database_url) as connection:
         rows = connection.execute(
@@ -236,6 +255,7 @@ async def execute_replacement(source_id: str, delete_source: bool = False, resum
             if (restored_signature != api_row_signature(source_rows)
                     or verify_domain_rule_from_db(restored_signature) != verify_domain_rule(source_rows)):
                 raise RuntimeError("Isolated local restore did not match the source snapshot; source was retained")
+            verify_identifier_generation(restore_url)
             state["stage"] = "local_restore_verified"
             state["local_restore_verified_at"] = datetime.now(timezone.utc).isoformat()
             save_state(journal_path, state)
@@ -329,3 +349,4 @@ async def execute_replacement(source_id: str, delete_source: bool = False, resum
         raise
     finally:
         await api.close()
+
