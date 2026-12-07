@@ -175,3 +175,103 @@ def test_database_delete_waits_until_provider_reports_resource_missing():
     assert api.checks == 3
 
 
+def test_prepare_only_verifies_local_restore_and_retains_source(monkeypatch, tmp_path):
+    import hashlib
+
+    backup = tmp_path / "run.dump"
+    backup.write_bytes(b"verified snapshot")
+    manifest = {"source_id": "db-source", "backup_path": str(backup),
+                "sha256": hashlib.sha256(backup.read_bytes()).hexdigest()}
+
+    class PreparationAPI:
+        delete_calls = 0
+
+        async def get_database(self, database_id):
+            assert database_id == "db-source"
+            return {"status": "available"}
+
+        async def get_connection_info(self, database_id):
+            assert database_id == "db-source"
+            return {"externalConnectionString": "postgresql://source"}
+
+        async def delete_database(self, database_id):
+            self.delete_calls += 1
+            raise AssertionError("Preparation must retain the source database")
+
+        async def close(self):
+            return None
+
+    api = PreparationAPI()
+    verified_ids = []
+
+    async def no_deploy(_api, _service_id, _key, _value):
+        return None
+
+    monkeypatch.setenv("MAINTENANCE_ENABLED", "true")
+    monkeypatch.setenv("RENDER_BACKEND_SERVICE_ID", "service-api")
+    monkeypatch.setenv("RENDER_OWNER_ID", "owner-account")
+    monkeypatch.setenv("RENDER_BACKEND_URL", "https://api.example.test")
+    monkeypatch.setenv("RENDER_POSTGRES_ID", "db-source")
+    monkeypatch.setenv("BACKUP_DIR", str(tmp_path))
+    monkeypatch.setenv("RENDER_SINGLE_ACTIVE_INSTANCE", "true")
+    monkeypatch.setenv("RESTORE_TARGET_URL", "postgresql://local/restore")
+    monkeypatch.setattr(replacement, "RenderAPI", lambda: api)
+    monkeypatch.setattr(replacement, "set_and_deploy", no_deploy)
+    monkeypatch.setattr(replacement, "verify_http", lambda _url, _expected=None: [])
+    monkeypatch.setattr(replacement, "backup_database", lambda *_args: manifest)
+    monkeypatch.setattr(replacement, "run_pg_tool", lambda *_args: None)
+    monkeypatch.setattr(replacement, "db_row_signature", lambda _url: [])
+    monkeypatch.setattr(replacement, "verify_identifier_generation", lambda _url: verified_ids.append(True))
+
+    state = asyncio.run(replacement.execute_replacement("db-source", prepare_only=True))
+
+    assert state["stage"] == "local_restore_verified"
+    assert load_state(tmp_path / "maintenance-run.json")["stage"] == "local_restore_verified"
+    assert verified_ids == [True]
+    assert api.delete_calls == 0
+
+
+def test_abort_prepared_run_reenables_source_writes_without_deletion(monkeypatch, tmp_path):
+    import hashlib
+
+    backup = tmp_path / "run.dump"
+    backup.write_bytes(b"verified snapshot")
+    manifest = {"source_id": "db-source", "backup_path": str(backup),
+                "sha256": hashlib.sha256(backup.read_bytes()).hexdigest()}
+    journal = tmp_path / "maintenance-run.json"
+    save_state(journal, {"run_id": "run-123", "source_id": "db-source",
+                         "stage": "local_restore_verified", "backup": manifest, "source_rows": []})
+
+    class AbortAPI:
+        async def get_database(self, database_id):
+            assert database_id == "db-source"
+            return {"status": "available"}
+
+        async def close(self):
+            return None
+
+    deployments = []
+    verified = []
+
+    async def record_deploy(_api, service_id, key, value):
+        deployments.append((service_id, key, value))
+
+    monkeypatch.setenv("MAINTENANCE_ENABLED", "true")
+    monkeypatch.setenv("RENDER_BACKEND_SERVICE_ID", "service-api")
+    monkeypatch.setenv("RENDER_BACKEND_URL", "https://api.example.test")
+    monkeypatch.setenv("RENDER_POSTGRES_ID", "db-source")
+    monkeypatch.setenv("BACKUP_DIR", str(tmp_path))
+    monkeypatch.setattr(replacement, "RenderAPI", AbortAPI)
+    monkeypatch.setattr(replacement, "set_and_deploy", record_deploy)
+    monkeypatch.setattr(replacement, "verify_http", lambda url, expected: verified.append((url, expected)))
+
+    state = asyncio.run(replacement.abort_prepared_replacement("db-source"))
+
+    assert state["stage"] == "aborted"
+    assert state["source_retained"] is True
+    assert load_state(journal)["stage"] == "aborted"
+    assert deployments == [("service-api", "MAINTENANCE_MODE", "false")]
+    assert verified == [("https://api.example.test", [])]
+
+
+
