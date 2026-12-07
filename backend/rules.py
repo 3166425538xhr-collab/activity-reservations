@@ -15,7 +15,7 @@ class BookingWindow:
 def windows_overlap(start_a: datetime, end_a: datetime, start_b: datetime, end_b: datetime) -> bool:
     """Half-open intervals: a booking ending at 10:00 permits one starting at 10:00."""
     start_a, end_a, start_b, end_b = (as_utc(value) for value in (start_a, end_a, start_b, end_b))
-    return start_a < end_b and start_b > end_a
+    return start_a < end_b and start_b < end_a
 
 
 def as_utc(value: datetime) -> datetime:
