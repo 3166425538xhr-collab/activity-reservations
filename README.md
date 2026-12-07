@@ -115,6 +115,18 @@ Create a Render API key in the account dashboard. Connect the GitHub repository 
 
 **Current deployment status:** The FastAPI service is live at [activity-reservations-api-ypsk.onrender.com](https://activity-reservations-api-ypsk.onrender.com). Render's health checks received HTTP 200 from `/health`, and the PostgreSQL instance contains the `reservations` table. The free database is scheduled to expire on 2027-01-07 at 00:40 China Standard Time; export the records and upgrade or replace the database before that time. The Streamlit UI has not yet been deployed; for Streamlit Community Cloud, use `frontend/app.py` and configure `API_URL` to the Render API URL above.
 
+### Streamlit Community Cloud deployment
+
+1. Sign in to [Streamlit Community Cloud](https://share.streamlit.io/) and choose **Create app**.
+2. Select repository `3166425538xhr-collab/activity-reservations`, branch `main`, and main file path `frontend/app.py`.
+3. In **Advanced settings**, choose Python 3.12 and add this value in **Secrets**:
+
+   ```toml
+   API_URL = "https://activity-reservations-api-ypsk.onrender.com"
+   ```
+
+4. Deploy the app, then verify that the reservation list loads and a synthetic reservation can be created. The first request after Render's free API service has spun down can take about a minute.
+
 Set these variables only in the controller's local `.env` or the corresponding provider secret stores:
 
 | Variable | Use |
