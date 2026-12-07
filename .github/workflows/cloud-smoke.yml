@@ -1,0 +1,38 @@
+name: Cloud smoke
+on:
+  push:
+    branches:
+      - cloud-smoke-check
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Probe live API and database
+        run: |
+          python - <<'PY'
+          import json
+          import time
+          from urllib.request import urlopen
+
+          base = "https://activity-reservations-api-ypsk.onrender.com"
+          checks = ("/health", "/summary/stats", "/reservations")
+          for path in checks:
+              last_error = None
+              for attempt in range(24):
+                  try:
+                      with urlopen(base + path, timeout=15) as response:
+                          if response.status != 200:
+                              raise RuntimeError(f"{path}: HTTP {response.status}")
+                          payload = json.loads(response.read())
+                      if path == "/health":
+                          assert payload.get("status") == "ok", payload
+                          assert payload.get("database") == "reachable", payload
+                      print(f"{path}: HTTP 200; response={payload}")
+                      break
+                  except Exception as exc:
+                      last_error = exc
+                      time.sleep(10)
+              else:
+                  raise SystemExit(f"{path} failed after retries: {last_error}")
+          PY
