@@ -64,7 +64,7 @@ Run the single test suite with:
 python -m pytest -q
 ```
 
-It includes parameterized unit tests for normal, boundary, and same-room cases; tests for maintenance decisions, invalid/missing backups, and interrupted-run recovery; and API integration tests that execute an actual HTTP request through the service layer into an isolated SQLAlchemy test database. At least one unit-test function uses `pytest.mark.parametrize`. GitHub Actions runs this same command on pushes and pull requests using Python 3.12 and the pinned `requirements.txt` dependencies.
+It includes parameterized unit tests for normal, boundary, and same-room cases; tests for maintenance decisions, temporary provider failures, invalid or missing backups, and recovery after an uncertain database-create request; and API integration tests that execute actual HTTP requests through the service layer into an isolated SQLAlchemy test database. At least one unit-test function uses `pytest.mark.parametrize`. GitHub Actions runs this same command on pushes and pull requests using Python 3.12 and the pinned `requirements.txt` dependencies.
 
 The repository owner must preserve one failed CI run followed by a passing run after a real bug fix. The workflow does not skip failing tests. No cloud actions occur in CI.
 
@@ -105,7 +105,7 @@ python -m maintenance.controller --once
 python -m maintenance.controller --interval 3600
 ```
 
-The replacement implementation is in `maintenance/replacement.py`. It uses a durable journal, a custom-format `pg_dump`, checksum and archive checks, Render's API to create a new PostgreSQL instance and update backend environment variables, `pg_restore`, backend redeploy polling, row comparison, a rolled-back verification write, and a final health check. Required PostgreSQL client tools (`pg_dump`, `pg_restore`) must be installed on the controller machine.
+The replacement implementation is in `maintenance/replacement.py`. It uses a durable journal, a custom-format `pg_dump`, checksum and archive checks, Render's API to create a new PostgreSQL instance and update backend environment variables, `pg_restore`, backend redeploy polling, row and business-rule comparison, identifier-generation checks on the isolated restore, a rolled-back verification write, and a final health check. Required PostgreSQL client tools (`pg_dump`, `pg_restore`) must be installed on the controller machine.
 
 ### Cloud configuration
 
@@ -157,7 +157,7 @@ Set these variables only in the controller's local `.env` or the corresponding p
 5. Update the backend's `DATABASE_URL`, redeploy, compare API records with the source snapshot, check database connectivity, and run a test insert inside a transaction that is rolled back.
 6. Disable maintenance mode, redeploy, and verify records again. The old database is retained by default. Only pass `--delete-source` after successful verification and explicit authorization to delete that exact source.
 
-For the Blueprint's one-active-instance free-plan quota, set `RENDER_SINGLE_ACTIVE_INSTANCE=true` and configure `RESTORE_TARGET_URL` for an isolated local PostgreSQL database. The controller restores and verifies the backup there first, and only then deletes the old cloud instance when the exact source ID is authorized with `--delete-source`. It then creates the replacement instance and restores the verified backup. Keep the local copy until the cloud switch is complete. If the provider call times out during target creation, rerun with `--resume`; the controller searches for the exact run-specific resource name and will not issue a second create request if the result is uncertain.
+For the Blueprint's one-active-instance free-plan quota, set `RENDER_SINGLE_ACTIVE_INSTANCE=true` and configure `RESTORE_TARGET_URL` for an isolated local PostgreSQL database. The controller restores and verifies every record, the business-rule result, and fresh ID generation there first. Only then can it delete the old cloud instance when the exact source ID is authorized with `--delete-source`. It then creates the replacement instance and restores the verified backup. Keep the local copy until the cloud switch is complete. If the provider call times out during target creation, rerun with `--resume`; the controller searches for the exact run-specific resource name and will not issue a second create request if the result is uncertain.
 
 An explicitly approved run is started with the exact source ID:
 
